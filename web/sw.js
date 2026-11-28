@@ -1,6 +1,6 @@
 // Keeps the app itself available offline. Entries always come from the sheet;
 // the page keeps its own last-known copy for when there is no connection.
-const CACHE = "villa-ledger-v1";
+const CACHE = "villa-ledger-v2";
 const SHELL = ["./", "index.html", "manifest.webmanifest", "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png", "icons/favicon.png"];
 
 self.addEventListener("install", e => {

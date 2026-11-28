@@ -5,7 +5,10 @@
  * (Extensions → Apps Script), set the two PINs below, then
  * Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).
  * The app talks to the resulting ".../exec" link. Every entry is a row
- * in the "Entries" tab, so the sheet itself is also a readable record.
+ * in the "Entries" tab, shared with the Claude ledger page. Month tabs
+ * ("Nov 2026": day-wise, totals and a filter) and the "Summary" tab are
+ * formulas over "Entries"; the script adds a month's tab the first time that
+ * month appears. Run rebuildAllMonths() from the editor to add any missing.
  */
 
 // PIN for adding, editing and deleting entries. Change it before deploying.
@@ -34,8 +37,16 @@ function doPost(e) {
     const lock = LockService.getScriptLock();
     lock.waitLock(15000);
     try {
-      if (req.action === 'save') return json_({ ok: true, entry: save_(req.entry || {}) });
-      if (req.action === 'delete') { delete_(String(req.id || '')); return json_({ ok: true }); }
+      if (req.action === 'save') {
+        const saved = save_(req.entry || {});
+        refreshMonths_([saved.date, saved.previousDate]);
+        delete saved.previousDate;
+        return json_({ ok: true, entry: saved });
+      }
+      if (req.action === 'delete') {
+        refreshMonths_([delete_(String(req.id || ''))]);
+        return json_({ ok: true });
+      }
     } finally {
       lock.releaseLock();
     }
@@ -102,19 +113,28 @@ function save_(e) {
   const id = e.id ? String(e.id) : Utilities.getUuid();
   const row = findRow_(sh, id);
   const created = row ? sh.getRange(row, 10).getValue() : now;
+  const previousDate = row ? dateText_(sh.getRange(row, 2).getValue()) : '';
   const values = [[id, date, type === 'credit' ? 'Credit' : 'Debit', CATEGORIES[category], description,
     String(e.person || '').trim().slice(0, 80), method, amount, String(e.note || '').trim().slice(0, 400), created, now]];
   if (row) sh.getRange(row, 1, 1, HEADERS.length).setValues(values);
   else sh.getRange(sh.getLastRow() + 1, 1, 1, HEADERS.length).setValues(values);
   return { id: id, date: date, type: type, category: category, description: values[0][4], person: values[0][5],
-    method: method, amount: amount, note: values[0][8], createdAt: (created instanceof Date ? created : now).getTime() };
+    method: method, amount: amount, note: values[0][8], createdAt: (created instanceof Date ? created : now).getTime(),
+    previousDate: previousDate };
 }
 
 function delete_(id) {
   if (!id) throw new Error('Missing entry id.');
   const sh = sheet_();
   const row = findRow_(sh, id);
-  if (row) sh.deleteRow(row);
+  if (!row) return '';
+  const date = dateText_(sh.getRange(row, 2).getValue());
+  sh.deleteRow(row);
+  return date;
+}
+
+function dateText_(v) {
+  return v instanceof Date ? Utilities.formatDate(v, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(v || '');
 }
 
 function findRow_(sh, id) {
@@ -123,6 +143,89 @@ function findRow_(sh, id) {
   const ids = sh.getRange(2, 1, n, 1).getValues();
   for (let i = 0; i < ids.length; i++) if (String(ids[i][0]) === id) return i + 2;
   return 0;
+}
+
+/* ---------- Month tabs and Summary ----------
+   Month tabs ("Nov 2026") and the Summary are formulas over "Entries", so they
+   stay correct whichever device saved an entry (this app or the Claude
+   ledger). A tab is only written when it is missing or still holds an old
+   fixed copy (no marker in M1). */
+
+const MONTH_CATS = ['Utilities', 'Visa', 'Tickets', 'Villa cash'];
+const HEAD_FILL = '#e0f0f2';
+const MARK = 'Updates by itself from the Entries tab. Add or change entries in the app or the Claude ledger, not here.';
+const KEY = 'IF(ISNUMBER(Entries!B2:B),TEXT(Entries!B2:B,"yyyy-mm-dd"),Entries!B2:B)';
+
+// Make sure every month in "Entries" has its tab and Summary row. Run it from the editor.
+function rebuildAllMonths() {
+  refreshMonths_([]);
+}
+
+function refreshMonths_(dates) {
+  const months = {};
+  list_().forEach(function (e) { months[e.date.slice(0, 7)] = true; });
+  dates.forEach(function (d) { const ym = String(d || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(ym)) months[ym] = true; });
+  const list = Object.keys(months).sort().reverse();
+  list.forEach(ensureMonth_);
+  ensureSummary_(list);
+}
+
+function monthTitle_(ym) {
+  const p = ym.split('-');
+  return Utilities.formatDate(new Date(Number(p[0]), Number(p[1]) - 1, 1, 12), Session.getScriptTimeZone(), 'MMM yyyy');
+}
+
+function ensureMonth_(ym) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const title = monthTitle_(ym);
+  let sh = ss.getSheetByName(title);
+  if (sh && sh.getRange('M1').getValue() === MARK) return;
+  if (!sh) sh = ss.insertSheet(title, Math.min(1, ss.getNumSheets()));
+  const filter = sh.getFilter();
+  if (filter) filter.remove();
+  sh.clear();
+  const rows = '=ARRAYFORMULA(IFERROR(SORT(FILTER({DATEVALUE(' + KEY + '),TEXT(DATEVALUE(' + KEY + '),"dddd"),Entries!C2:C,Entries!D2:D,' +
+    'Entries!E2:E,Entries!F2:F,Entries!G2:G,IF(Entries!C2:C="Credit",Entries!H2:H,""),IF(Entries!C2:C="Debit",Entries!H2:H,""),Entries!I2:I},' +
+    'LEFT(' + KEY + ',7)="' + ym + '"),1,TRUE),""))';
+  const pad = function (r) { while (r.length < 13) r.push(''); return r; };
+  sh.getRange(1, 1, 5, 13).setValues([
+    pad(['Credit', '=SUM(H5:H)', 'Debit', '=SUM(I5:I)', 'Balance', '=B1-D1', 'Shown by filter:', 'Credit', '=SUBTOTAL(109,H5:H)', 'Debit', '=SUBTOTAL(109,I5:I)', '', MARK]),
+    pad([].concat.apply([], MONTH_CATS.map(function (c) { return [c, '=SUMIFS(I5:I,D5:D,"' + c + '")']; }))),
+    pad([]),
+    pad(['Date', 'Day', 'Type', 'Category', 'Description', 'Person', 'Paid by', 'Credit (AED)', 'Debit (AED)', 'Note']),
+    pad([rows]),
+  ]);
+  sh.getRange(1, 1, 2, 11).setFontWeight('bold').setNumberFormat('#,##0.00');
+  sh.getRange('M1').setFontStyle('italic');
+  sh.getRange(4, 1, 1, 10).setFontWeight('bold').setBackground(HEAD_FILL);
+  sh.getRange('A5:A').setNumberFormat('dd-mmm-yyyy');
+  sh.getRange('H5:I').setNumberFormat('#,##0.00');
+  sh.getRange(4, 1, sh.getMaxRows() - 3, 10).createFilter();
+  sh.setFrozenRows(4);
+  sh.autoResizeColumns(1, 11);
+}
+
+function ensureSummary_(months) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName('Summary');
+  if (!sh) sh = ss.insertSheet('Summary', 0);
+  const want = months.map(monthTitle_);
+  const n = Math.max(sh.getLastRow() - 1, 0);
+  const have = n ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
+  if (sh.getRange('A1').getValue() === 'Month' && have.join('|') === want.join('|')) return;
+  const header = ['Month', 'Credit', 'Debit', 'Balance'].concat(MONTH_CATS);
+  const rows = months.map(function (ym, i) {
+    const r = i + 2, m = '"' + ym + '*"';
+    return [monthTitle_(ym), '=SUMIFS(Entries!H:H,Entries!B:B,' + m + ',Entries!C:C,"Credit")',
+      '=SUMIFS(Entries!H:H,Entries!B:B,' + m + ',Entries!C:C,"Debit")', '=B' + r + '-C' + r]
+      .concat(MONTH_CATS.map(function (c) { return '=SUMIFS(Entries!H:H,Entries!B:B,' + m + ',Entries!C:C,"Debit",Entries!D:D,"' + c + '")'; }));
+  });
+  sh.clear();
+  sh.getRange(1, 1, rows.length + 1, header.length).setValues([header].concat(rows));
+  sh.getRange(1, 1, 1, header.length).setFontWeight('bold').setBackground(HEAD_FILL);
+  if (rows.length) sh.getRange(2, 2, rows.length, header.length - 1).setNumberFormat('#,##0.00');
+  sh.setFrozenRows(1);
+  sh.autoResizeColumns(1, header.length);
 }
 
 function json_(obj) {

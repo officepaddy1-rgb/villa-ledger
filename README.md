@@ -4,17 +4,18 @@ A cash book for **Utilities, Visa, Tickets and Villa cash**, with Credit (money 
 Debit (money out) and Balance in AED. One app runs on iPhone, Android and Mac. Every
 entry is saved as a row in a Google Sheet you own, so the sheet is also a readable record.
 
-```
- iPhone / Mac (installed web app)  ─┐
- Android (APK)                      ─┼──►  Apps Script link (/exec)  ──►  Google Sheet "Entries" tab
- Any browser                        ─┘        checks the PIN
-```
+The sheet has three kinds of tab:
 
-| Folder | What it is |
+| Tab | What it holds |
 |---|---|
-| `web/` | The app (one page plus icons, manifest and offline support) |
-| `apps-script/Code.gs` | The small backend that reads and writes the Google Sheet |
-| `android/` | Wrapper that turns `web/` into an Android APK (built by GitHub Actions) |
+| `Entries` | Every entry, one row each. The app (web and Android) and the Claude ledger page all read and write this tab, so they always show the same entries after a refresh |
+| `Nov 2026`, `Dec 2026`, … | One tab per month, day by day, with Credit/Debit/Balance and category totals above a filtered table. Formulas over `Entries`, so they update by themselves |
+| `Summary` | One row per month: Credit, Debit, Balance and each category, also formulas |
+
+Add and change entries in the app or the Claude ledger, not in the month tabs. A new
+month's tab is added the first time an entry in that month is saved. To add any missing
+month tabs at once, open the Apps Script editor, choose `rebuildAllMonths` in the
+function list and press **Run**.
 
 ## 1. Connect the Google Sheet (one time, about 5 minutes)
 
@@ -33,7 +34,7 @@ entry is saved as a row in a Google Sheet you own, so the sheet is also a readab
 "Anyone" means the link answers requests from the app without a Google sign-in. Nothing
 can be read or changed without a correct PIN. Keep the link and PINs private.
 
-If you change `Code.gs` later, use **Deploy → Manage deployments → Edit → New version**,
+If you change `Code.gs` later, use **Deploy → Manage deployments → ✏️ Edit → Version: New version → Deploy**,
 so the same link keeps working.
 
 ## 2. Install the app
