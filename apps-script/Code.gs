@@ -148,21 +148,26 @@ function findRow_(sh, id) {
 /* ---------- Month tabs and Summary ----------
    Month tabs ("Nov 2026") and the Summary are formulas over "Entries", so they
    stay correct whichever device saved an entry (this app or the Claude
-   ledger). A tab is only written when it is missing or still holds an old
-   fixed copy (no marker in M1). */
+   ledger). Each month opens with the balance carried from all earlier months
+   and closes with opening + credit - debit; the table has a running balance.
+   A tab is only written when it is missing or still has an older layout
+   (no MARK2 in N1). M1 keeps the first layout's marker so older copies of
+   this script leave the new layout alone. */
 
 const MONTH_CATS = ['Utilities', 'Visa', 'Tickets', 'Villa cash'];
 const HEAD_FILL = '#e0f0f2';
 const MARK = 'Updates by itself from the Entries tab. Add or change entries in the app or the Claude ledger, not here.';
+const MARK2 = 'v2: opening balance carried from the previous month';
 const KEY = 'IF(ISNUMBER(Entries!B2:B),TEXT(Entries!B2:B,"yyyy-mm-dd"),Entries!B2:B)';
 
-// Make sure every month in "Entries" has its tab and Summary row. Run it from the editor.
+// Make sure every month in "Entries", and the current month, has its tab and Summary row. Run it from the editor.
 function rebuildAllMonths() {
   refreshMonths_([]);
 }
 
 function refreshMonths_(dates) {
   const months = {};
+  months[Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM')] = true;
   list_().forEach(function (e) { months[e.date.slice(0, 7)] = true; });
   dates.forEach(function (d) { const ym = String(d || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(ym)) months[ym] = true; });
   const list = Object.keys(months).sort().reverse();
@@ -175,34 +180,50 @@ function monthTitle_(ym) {
   return Utilities.formatDate(new Date(Number(p[0]), Number(p[1]) - 1, 1, 12), Session.getScriptTimeZone(), 'MMM yyyy');
 }
 
+function prevMonth_(ym) {
+  const p = ym.split('-').map(Number);
+  return p[1] === 1 ? (p[0] - 1) + '-12' : p[0] + '-' + ('0' + (p[1] - 1)).slice(-2);
+}
+
+// Everything before the month: credits minus debits.
+function openingFormula_(ym) {
+  return '=SUMPRODUCT((LEFT(' + KEY + ',7)<"' + ym + '")*((Entries!C2:C="Credit")-(Entries!C2:C="Debit")),Entries!H2:H)';
+}
+
 function ensureMonth_(ym) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const title = monthTitle_(ym);
   let sh = ss.getSheetByName(title);
-  if (sh && sh.getRange('M1').getValue() === MARK) return;
+  if (sh && sh.getRange('N1').getValue() === MARK2) return;
   if (!sh) sh = ss.insertSheet(title, Math.min(1, ss.getNumSheets()));
   const filter = sh.getFilter();
   if (filter) filter.remove();
   sh.clear();
+  const p = ym.split('-').map(Number);
   const rows = '=ARRAYFORMULA(IFERROR(SORT(FILTER({DATEVALUE(' + KEY + '),TEXT(DATEVALUE(' + KEY + '),"dddd"),Entries!C2:C,Entries!D2:D,' +
     'Entries!E2:E,Entries!F2:F,Entries!G2:G,IF(Entries!C2:C="Credit",Entries!H2:H,""),IF(Entries!C2:C="Debit",Entries!H2:H,""),Entries!I2:I},' +
     'LEFT(' + KEY + ',7)="' + ym + '"),1,TRUE),""))';
-  const pad = function (r) { while (r.length < 13) r.push(''); return r; };
-  sh.getRange(1, 1, 5, 13).setValues([
-    pad(['Credit', '=SUM(H5:H)', 'Debit', '=SUM(I5:I)', 'Balance', '=B1-D1', 'Shown by filter:', 'Credit', '=SUBTOTAL(109,H5:H)', 'Debit', '=SUBTOTAL(109,I5:I)', '', MARK]),
-    pad([].concat.apply([], MONTH_CATS.map(function (c) { return [c, '=SUMIFS(I5:I,D5:D,"' + c + '")']; }))),
+  const running = '=ARRAYFORMULA(IF(A7:A="","",SCAN(K6,IFERROR(H7:H*1,0)-IFERROR(I7:I*1,0),LAMBDA(acc,x,acc+x))))';
+  const pad = function (r) { while (r.length < 14) r.push(''); return r; };
+  sh.getRange(1, 1, 7, 14).setValues([
+    pad(['Opening balance (b/f)', openingFormula_(ym), 'Credit', '=SUM(H7:H)', 'Debit', '=SUM(I7:I)', 'Closing balance (c/f)', '=B1+D1-F1', '', '', '', '', MARK, MARK2]),
+    pad([].concat.apply([], MONTH_CATS.map(function (c) { return [c, '=SUMIFS(I7:I,D7:D,"' + c + '")']; }))),
+    pad(['Shown by filter:', 'Credit', '=SUBTOTAL(109,H7:H)', 'Debit', '=SUBTOTAL(109,I7:I)']),
     pad([]),
-    pad(['Date', 'Day', 'Type', 'Category', 'Description', 'Person', 'Paid by', 'Credit (AED)', 'Debit (AED)', 'Note']),
-    pad([rows]),
+    pad(['Date', 'Day', 'Type', 'Category', 'Description', 'Person', 'Paid by', 'Credit (AED)', 'Debit (AED)', 'Note', 'Balance (AED)']),
+    pad(['=DATE(' + p[0] + ',' + p[1] + ',1)', '', 'Balance b/f', '', 'Brought forward from ' + monthTitle_(prevMonth_(ym)), '', '', '', '', '', '=B1']),
+    pad([rows, '', '', '', '', '', '', '', '', '', running]),
   ]);
-  sh.getRange(1, 1, 2, 11).setFontWeight('bold').setNumberFormat('#,##0.00');
-  sh.getRange('M1').setFontStyle('italic');
-  sh.getRange(4, 1, 1, 10).setFontWeight('bold').setBackground(HEAD_FILL);
-  sh.getRange('A5:A').setNumberFormat('dd-mmm-yyyy');
-  sh.getRange('H5:I').setNumberFormat('#,##0.00');
-  sh.getRange(4, 1, sh.getMaxRows() - 3, 10).createFilter();
-  sh.setFrozenRows(4);
-  sh.autoResizeColumns(1, 11);
+  sh.getRange(1, 1, 3, 12).setFontWeight('bold').setNumberFormat('#,##0.00');
+  sh.getRange('M1:N1').setFontStyle('italic').setFontWeight('normal');
+  sh.getRange(5, 1, 1, 11).setFontWeight('bold').setBackground(HEAD_FILL);
+  sh.getRange(6, 1, 1, 11).setFontStyle('italic');
+  sh.getRange('A6:A').setNumberFormat('dd-mmm-yyyy');
+  sh.getRange('H6:I').setNumberFormat('#,##0.00');
+  sh.getRange('K6:K').setNumberFormat('#,##0.00').setFontWeight('bold');
+  sh.getRange(5, 1, sh.getMaxRows() - 4, 11).createFilter();
+  sh.setFrozenRows(5);
+  sh.autoResizeColumns(1, 12);
 }
 
 function ensureSummary_(months) {
@@ -211,19 +232,23 @@ function ensureSummary_(months) {
   if (!sh) sh = ss.insertSheet('Summary', 0);
   const want = months.map(monthTitle_);
   const n = Math.max(sh.getLastRow() - 1, 0);
-  const have = n ? sh.getRange(2, 1, n, 1).getValues().map(function (r) { return String(r[0]); }) : [];
-  if (sh.getRange('A1').getValue() === 'Month' && have.join('|') === want.join('|')) return;
-  const header = ['Month', 'Credit', 'Debit', 'Balance'].concat(MONTH_CATS);
+  const have = n ? sh.getRange(2, 1, n, 1).getDisplayValues().map(function (r) { return r[0]; }) : [];
+  if (sh.getRange('B1').getValue() === 'Opening (b/f)' && have.join('|') === want.join('|')) return;
+  const header = ['Month', 'Opening (b/f)', 'Credit', 'Debit', 'Closing (c/f)'].concat(MONTH_CATS);
   const rows = months.map(function (ym, i) {
     const r = i + 2, m = '"' + ym + '*"';
-    return [monthTitle_(ym), '=SUMIFS(Entries!H:H,Entries!B:B,' + m + ',Entries!C:C,"Credit")',
-      '=SUMIFS(Entries!H:H,Entries!B:B,' + m + ',Entries!C:C,"Debit")', '=B' + r + '-C' + r]
+    // The apostrophe keeps "Nov 2026" as text instead of a date.
+    return ["'" + monthTitle_(ym), openingFormula_(ym), '=SUMIFS(Entries!H:H,Entries!B:B,' + m + ',Entries!C:C,"Credit")',
+      '=SUMIFS(Entries!H:H,Entries!B:B,' + m + ',Entries!C:C,"Debit")', '=B' + r + '+C' + r + '-D' + r]
       .concat(MONTH_CATS.map(function (c) { return '=SUMIFS(Entries!H:H,Entries!B:B,' + m + ',Entries!C:C,"Debit",Entries!D:D,"' + c + '")'; }));
   });
   sh.clear();
   sh.getRange(1, 1, rows.length + 1, header.length).setValues([header].concat(rows));
   sh.getRange(1, 1, 1, header.length).setFontWeight('bold').setBackground(HEAD_FILL);
-  if (rows.length) sh.getRange(2, 2, rows.length, header.length - 1).setNumberFormat('#,##0.00');
+  if (rows.length) {
+    sh.getRange(2, 2, rows.length, header.length - 1).setNumberFormat('#,##0.00');
+    sh.getRange(2, 5, rows.length, 1).setFontWeight('bold');
+  }
   sh.setFrozenRows(1);
   sh.autoResizeColumns(1, header.length);
 }

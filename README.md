@@ -9,8 +9,8 @@ The sheet has three kinds of tab:
 | Tab | What it holds |
 |---|---|
 | `Entries` | Every entry, one row each. The app (web and Android) and the Claude ledger page all read and write this tab, so they always show the same entries after a refresh |
-| `Nov 2026`, `Dec 2026`, … | One tab per month, day by day, with Credit/Debit/Balance and category totals above a filtered table. Formulas over `Entries`, so they update by themselves |
-| `Summary` | One row per month: Credit, Debit, Balance and each category, also formulas |
+| `Nov 2026`, `Dec 2026`, … | One tab per month, day by day. Each month opens with the balance carried from the month before (b/f), shows a running balance per row, and closes with opening + credit − debit (c/f). Formulas over `Entries`, so they update by themselves |
+| `Summary` | One row per month: opening balance, Credit, Debit, closing balance and each category, also formulas |
 
 Add and change entries in the app or the Claude ledger, not in the month tabs. A new
 month's tab is added the first time an entry in that month is saved. To add any missing
