@@ -79,7 +79,12 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 .totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .tile { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 6px; border-top: 3px solid var(--cat, var(--accent)); text-align: left; font-weight: 400; }
-button.tile[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--cat); }
+button.tile[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--cat, var(--accent)); }
+button.tile { cursor: pointer; color: inherit; }
+button.tile:hover:not(:disabled) { border-color: var(--cat, var(--accent)); }
+button.tile:disabled { cursor: default; opacity: 1; }
+.totals button.tile .sub::after { content: " ›"; }
+.totals button.tile:disabled .sub::after { content: ""; }
 .tile .amt { font-size: 1.25rem; font-weight: 500; overflow-wrap: anywhere; }
 .totals .amt { font-size: 1.45rem; }
 .tile .sub { font-size: 0.8rem; color: var(--muted); }
@@ -422,10 +427,10 @@ function render() {
   const balances = runningBalances();
 
   $("totals").innerHTML = `
-    <div class="tile"><span class="label">Opening balance</span><span class="amt num ${opening < 0 ? "neg" : ""}">${money(opening)}</span><span class="sub">${month === "all" ? "Start of the ledger" : "Carried from " + esc(prevMonthName(month))}</span></div>
-    <div class="tile"><span class="label">Credit · ${esc(periodName)}</span><span class="amt num pos">${fmt(inn)}</span><span class="sub">${credits.length} money in</span></div>
-    <div class="tile"><span class="label">Debit · ${esc(periodName)}</span><span class="amt num">${fmt(out)}</span><span class="sub">${debits.length} ${debits.length === 1 ? "expense" : "expenses"}</span></div>
-    <div class="tile"><span class="label">Closing balance</span><span class="amt num ${closing < 0 ? "neg" : "pos"}">${money(closing)}</span><span class="sub">${month === "all" ? "Credit minus debit" : "Carried to " + esc(nextMonthName(month))}</span></div>`;
+    <button type="button" class="tile" data-go="open" aria-pressed="false" title="${month === "all" ? "" : "Show " + esc(longMonth(month, -1)) + ", where this balance comes from"}"${month === "all" ? " disabled" : ""}><span class="label">Opening balance</span><span class="amt num ${opening < 0 ? "neg" : ""}">${money(opening)}</span><span class="sub">${month === "all" ? "Start of the ledger" : "Carried from " + esc(prevMonthName(month))}</span></button>
+    <button type="button" class="tile" data-go="credit" aria-pressed="${filter === "credit"}" title="Show only money in"><span class="label">Credit · ${esc(periodName)}</span><span class="amt num pos">${fmt(inn)}</span><span class="sub">${credits.length} money in</span></button>
+    <button type="button" class="tile" data-go="debit" aria-pressed="${filter === "debit"}" title="Show only money out"><span class="label">Debit · ${esc(periodName)}</span><span class="amt num">${fmt(out)}</span><span class="sub">${debits.length} ${debits.length === 1 ? "expense" : "expenses"}</span></button>
+    <button type="button" class="tile" data-go="close" aria-pressed="false" title="Show every entry with its running balance"><span class="label">Closing balance</span><span class="amt num ${closing < 0 ? "neg" : "pos"}">${money(closing)}</span><span class="sub">${month === "all" ? "Credit minus debit" : "Carried to " + esc(nextMonthName(month))}</span></button>`;
 
   $("summary").innerHTML = CATS.map(c => {
     const list = debits.filter(e => e.category === c.id), s = sum(list);
@@ -465,7 +470,23 @@ function render() {
   $("currency").value = currency;
 }
 
-$("summary").addEventListener("click", e => { const b = e.target.closest("[data-f]"); if (!b) return; filter = filter === b.dataset.f ? "all" : b.dataset.f; render(); });
+$("summary").addEventListener("click", e => { const b = e.target.closest("[data-f]"); if (!b) return; filter = filter === b.dataset.f ? "all" : b.dataset.f; render(); showList(); });
+$("totals").addEventListener("click", e => {
+  const b = e.target.closest("[data-go]"); if (!b || b.disabled) return;
+  const go = b.dataset.go;
+  if (go === "open") { month = shiftYm(month, -1); filter = "all"; }
+  else if (go === "close") filter = "all";
+  else filter = filter === go ? "all" : go;
+  render(); showList();
+});
+// Bring the cash book into view, so the tapped tile's entries show straight away.
+function showList() {
+  const el = document.querySelector(".ledger"); if (!el) return;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+}
+const shiftYm = (ym, d) => { const [y, m] = ym.split("-").map(Number); const t = new Date(y, m - 1 + d, 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}`; };
+const longMonth = (ym, d) => { const [y, m] = ym.split("-").map(Number); return new Date(y, m - 1 + d, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" }); };
 
 $("rows").addEventListener("click", async e => {
   const t = e.target.closest("button"); if (!t) return;
