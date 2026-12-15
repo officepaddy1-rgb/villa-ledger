@@ -172,7 +172,19 @@ function refreshMonths_(dates) {
   dates.forEach(function (d) { const ym = String(d || '').slice(0, 7); if (/^\d{4}-\d{2}$/.test(ym)) months[ym] = true; });
   const list = Object.keys(months).sort().reverse();
   list.forEach(ensureMonth_);
-  ensureSummary_(list);
+  // The Summary lists every month that has a tab, so months set up ahead (e.g. all of 2027) keep their rows.
+  SpreadsheetApp.getActiveSpreadsheet().getSheets().forEach(function (sh) {
+    const ym = ymOfTitle_(sh.getName());
+    if (ym) months[ym] = true;
+  });
+  ensureSummary_(Object.keys(months).sort().reverse());
+}
+
+// "Jan 2027" -> "2027-01"; other tab names -> ''.
+function ymOfTitle_(title) {
+  const m = /^([A-Z][a-z]{2}) (\d{4})$/.exec(title);
+  const i = m ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'].indexOf(m[1]) : -1;
+  return i < 0 ? '' : m[2] + '-' + ('0' + (i + 1)).slice(-2);
 }
 
 function monthTitle_(ym) {
