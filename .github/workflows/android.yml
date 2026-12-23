@@ -46,19 +46,30 @@ jobs:
 
       # One fixed signing key, so each new APK installs over the previous one.
       # It is kept in the ANDROID_DEBUG_KEYSTORE secret (base64 of a debug keystore:
-      # alias androiddebugkey, password android). Without it Gradle makes a new key
-      # on every run, and Android refuses to update the installed app.
+      # alias androiddebugkey, password android). The generated app/build.gradle is
+      # pointed at that file explicitly: on GitHub's runners Gradle does not pick up
+      # ~/.android/debug.keystore and would make a new key on every run.
       - name: Use the saved signing key
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            mkdir -p ~/.android
-            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
-            echo "Signing with the saved key."
-          else
+          if [ -z "$KEYSTORE_B64" ]; then
             echo "::warning::ANDROID_DEBUG_KEYSTORE is not set, so this APK gets a new signing key and will not install over the previous one."
+            exit 0
           fi
+          ks="$RUNNER_TEMP/villa-ledger-debug.keystore"
+          echo "$KEYSTORE_B64" | base64 -d > "$ks"
+          keytool -list -keystore "$ks" -storepass android -alias androiddebugkey >/dev/null
+          echo "VL_KEYSTORE=$ks" >> "$GITHUB_ENV"
+          cat >> android/app/build.gradle <<'GRADLE'
+
+          // Added by the workflow: sign debug builds with the saved Villa Ledger key.
+          android.signingConfigs.debug.storeFile = file(System.getenv("VL_KEYSTORE"))
+          android.signingConfigs.debug.storePassword = "android"
+          android.signingConfigs.debug.keyAlias = "androiddebugkey"
+          android.signingConfigs.debug.keyPassword = "android"
+          GRADLE
+          echo "Signing with the saved key."
 
       - name: Build APK
         run: |
@@ -66,6 +77,15 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../villa-ledger.apk
+
+      - name: Check the APK is signed with the saved key
+        if: env.VL_KEYSTORE != ''
+        run: |
+          want=$(keytool -list -v -keystore "$VL_KEYSTORE" -storepass android -alias androiddebugkey | grep -m1 'SHA256:' | awk '{print $2}')
+          got=$(keytool -printcert -jarfile villa-ledger.apk | grep -m1 'SHA256:' | awk '{print $2}')
+          echo "Saved key: $want"
+          echo "APK key:   $got"
+          [ -n "$want" ] && [ "$want" = "$got" ] || { echo "::error::The APK is not signed with the saved key."; exit 1; }
 
       - uses: actions/upload-artifact@v4
         with:
