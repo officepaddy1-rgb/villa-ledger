@@ -44,6 +44,22 @@ jobs:
           rm -rf "$res/mipmap-anydpi-v26"
           for d in res-icons/mipmap-*; do cp "$d"/*.png "$res/$(basename "$d")/"; done
 
+      # One fixed signing key, so each new APK installs over the previous one.
+      # It is kept in the ANDROID_DEBUG_KEYSTORE secret (base64 of a debug keystore:
+      # alias androiddebugkey, password android). Without it Gradle makes a new key
+      # on every run, and Android refuses to update the installed app.
+      - name: Use the saved signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p ~/.android
+            echo "$KEYSTORE_B64" | base64 -d > ~/.android/debug.keystore
+            echo "Signing with the saved key."
+          else
+            echo "::warning::ANDROID_DEBUG_KEYSTORE is not set, so this APK gets a new signing key and will not install over the previous one."
+          fi
+
       - name: Build APK
         run: |
           cd android
