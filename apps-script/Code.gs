@@ -18,7 +18,7 @@ const VIEW_PIN = '';
 
 const SHEET_NAME = 'Entries';
 const HEADERS = ['ID', 'Date', 'Type', 'Category', 'Description', 'Person', 'Paid by', 'Amount', 'Note', 'Created', 'Updated'];
-const CATEGORIES = { utilities: 'Utilities', visa: 'Visa', tickets: 'Tickets', villa: 'Villa cash', received: 'Received' };
+const CATEGORIES = { utilities: 'Utilities', visa: 'Visa', tickets: 'Tickets', villa: 'Villa cash', salary: 'Salary', received: 'Received' };
 const METHODS = ['Cash', 'Bank transfer', 'Card', 'Other'];
 
 function doGet() {
@@ -102,7 +102,7 @@ function save_(e) {
   const amount = Math.round(Number(e.amount) * 100) / 100;
   const date = String(e.date || '');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Enter a valid date.');
-  if (!CATEGORIES[category]) throw new Error('Choose Utilities, Visa, Tickets or Villa cash.');
+  if (!CATEGORIES[category]) throw new Error('Choose Utilities, Visa, Tickets, Villa cash or Salary.');
   if (!(amount > 0)) throw new Error('Enter an amount greater than zero.');
   const description = String(e.description || '').trim().slice(0, 140);
   if (!description) throw new Error('Add a short description.');
@@ -154,7 +154,7 @@ function findRow_(sh, id) {
    (no MARK2 in N1). M1 keeps the first layout's marker so older copies of
    this script leave the new layout alone. */
 
-const MONTH_CATS = ['Utilities', 'Visa', 'Tickets', 'Villa cash'];
+const MONTH_CATS = ['Utilities', 'Visa', 'Tickets', 'Villa cash', 'Salary'];
 const HEAD_FILL = '#e0f0f2';
 const MARK = 'Updates by itself from the Entries tab. Add or change entries in the app or the Claude ledger, not here.';
 const MARK2 = 'v2: opening balance carried from the previous month';
@@ -245,7 +245,7 @@ function ensureSummary_(months) {
   const want = months.map(monthTitle_);
   const n = Math.max(sh.getLastRow() - 1, 0);
   const have = n ? sh.getRange(2, 1, n, 1).getDisplayValues().map(function (r) { return r[0]; }) : [];
-  if (sh.getRange('B1').getValue() === 'Opening (b/f)' && have.join('|') === want.join('|')) return;
+  if (sh.getRange('B1').getValue() === 'Opening (b/f)' && sh.getRange('J1').getValue() === 'Salary' && have.join('|') === want.join('|')) return;
   const header = ['Month', 'Opening (b/f)', 'Credit', 'Debit', 'Closing (c/f)'].concat(MONTH_CATS);
   const rows = months.map(function (ym, i) {
     const r = i + 2, m = '"' + ym + '*"';
